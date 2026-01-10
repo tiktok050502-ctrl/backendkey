@@ -5,7 +5,7 @@ import { createHash } from 'crypto';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb+srv://covlogs552_db_user:Ntt2002@cluster0.ihhcirh.mongodb.net/?appName=Cluster0';
+const MONGODB_URI = process.env.MONGODB_URI || 'mongodb+srv://covlogs552_db_user:Ntt2002@cluster0.ihhcirh.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0';
 const DB_NAME = 'promptpro_licenses';
 const ADMIN_SECRET = process.env.ADMIN_SECRET || 'CHANGE_THIS_SECRET_KEY_ADMIN_2026';
 
