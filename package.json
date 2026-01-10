@@ -1,5 +1,5 @@
 {
-    "name": "promptpro-license-server",
+    "name": "Auto Prompt Json",
     "version": "1.0.0",
     "description": "License management server for PromptPro",
     "main": "server.js",
@@ -15,7 +15,8 @@
     "author": "",
     "license": "MIT",
     "dependencies": {
+        "cors": "^2.8.5",
         "express": "^4.18.2",
-        "cors": "^2.8.5"
+        "mongodb": "^7.0.0"
     }
 }
