@@ -10,8 +10,8 @@ const __dirname = dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-// Use /data for Render Disk mount, fallback to local for development
-const DB_PATH = process.env.NODE_ENV === 'production' ? '/data/db.json' : join(__dirname, 'db.json');
+// Render sets PORT env var, use that to detect production
+const DB_PATH = process.env.PORT ? join(__dirname, 'db.json') : join(__dirname, 'db.json');
 
 // Middleware
 app.use(cors());
