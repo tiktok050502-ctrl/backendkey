@@ -351,15 +351,19 @@ app.get('/api/license/info/:machineId', async (req, res) => {
 
 // Revoke license
 app.delete('/api/license/revoke', async (req, res) => {
-    const { machineId, adminSecret } = req.body;
+    const { key, adminSecret } = req.body;
 
     if (adminSecret !== ADMIN_SECRET) {
         return res.status(403).json({ error: 'Unauthorized. Invalid admin secret.' });
     }
 
+    if (!key) {
+        return res.status(400).json({ error: 'Missing required field: key' });
+    }
+
     try {
         const result = await licensesCollection.updateOne(
-            { machineId },
+            { key },
             {
                 $set: {
                     status: 'revoked',
@@ -372,7 +376,7 @@ app.delete('/api/license/revoke', async (req, res) => {
             return res.status(404).json({ error: 'License not found' });
         }
 
-        console.log(`✅ License revoked for ${machineId}`);
+        console.log(`✅ License revoked: ${key}`);
 
         res.json({
             success: true,
@@ -442,4 +446,3 @@ process.on('SIGINT', async () => {
     await client.close();
     process.exit(0);
 });
-
