@@ -1,17 +1,20 @@
-
 import express from 'express';
 import cors from 'cors';
 import { MongoClient, ServerApiVersion } from 'mongodb';
 import { createHash, randomBytes } from 'crypto';
+
 const app = express();
 const PORT = process.env.PORT || 3000;
+
 // MongoDB connection string - use environment variable in production
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb+srv://admin:Thaoma@cluster0.ihhcirh.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0';
 const DB_NAME = 'promptpro_licenses';
 const ADMIN_SECRET = process.env.ADMIN_SECRET || 'CHANGE_THIS_SECRET_KEY_ADMIN_2026';
+
 // Middleware
 app.use(cors());
 app.use(express.json());
+
 // MongoDB Client with proper configuration
 const client = new MongoClient(MONGODB_URI, {
     serverApi: {
@@ -22,34 +25,71 @@ const client = new MongoClient(MONGODB_URI, {
     connectTimeoutMS: 30000,
     socketTimeoutMS: 30000,
 });
+
 let db;
 let licensesCollection;
+
 // Connect to MongoDB
 async function connectDB() {
     try {
         await client.connect();
         console.log("✅ Connected to MongoDB Atlas!");
+
         db = client.db(DB_NAME);
         licensesCollection = db.collection('licenses');
-        // Updated: Create compound index for key-machineId queries
-        await licensesCollection.createIndex({ key: 1 }, { unique: true });
-        await licensesCollection.createIndex({ machineId: 1 });
-        await licensesCollection.createIndex({ key: 1, machineId: 1 });
-        console.log("✅ Database indexes created");
+
+        // FIXED: Create indexes safely (skip if exists)
+        try {
+            await licensesCollection.createIndex({ key: 1 }, { unique: true });
+            console.log("✅ Index created: key");
+        } catch (e) {
+            if (e.code !== 85 && e.code !== 86) throw e;
+            console.log("⚠️ Index 'key' already exists, skipping");
+        }
+
+        try {
+            // Drop old unique machineId index if exists
+            await licensesCollection.dropIndex("machineId_1");
+            console.log("🗑️ Dropped old machineId index");
+        } catch (e) {
+            // Index doesn't exist, that's fine
+        }
+
+        try {
+            // Create non-unique machineId index (for hybrid system)
+            await licensesCollection.createIndex({ machineId: 1 });
+            console.log("✅ Index created: machineId");
+        } catch (e) {
+            if (e.code !== 85 && e.code !== 86) throw e;
+            console.log("⚠️ Index 'machineId' already exists, skipping");
+        }
+
+        try {
+            await licensesCollection.createIndex({ key: 1, machineId: 1 });
+            console.log("✅ Index created: key+machineId");
+        } catch (e) {
+            if (e.code !== 85 && e.code !== 86) throw e;
+            console.log("⚠️ Index 'key+machineId' already exists, skipping");
+        }
+
+        console.log("✅ Database indexes ready");
     } catch (error) {
         console.error('❌ MongoDB connection error:', error);
         console.error('Error details:', error.message);
         process.exit(1);
     }
 }
+
 // ============================================================================
 // UTILITY FUNCTIONS
 // ============================================================================
-// NEW: Generate random license key (no machineId needed)
+
+// Generate random license key (no machineId needed)
 function generateLicenseKey() {
     const randomStr = randomBytes(6).toString('hex').toUpperCase();
     return `PROMPT-${randomStr.substring(0, 4)}-${randomStr.substring(4, 8)}-${randomStr.substring(8, 12)}`;
 }
+
 function calculateExpiration(duration) {
     const now = new Date();
     switch (duration) {
@@ -65,9 +105,11 @@ function calculateExpiration(duration) {
             return new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
     }
 }
+
 // ============================================================================
 // API ENDPOINTS
 // ============================================================================
+
 // Health check
 app.get('/', (req, res) => {
     res.json({
@@ -78,37 +120,43 @@ app.get('/', (req, res) => {
         timestamp: new Date().toISOString()
     });
 });
-// ============================================================================
-// NEW/UPDATED ENDPOINTS FOR HYBRID SYSTEM
-// ============================================================================
+
 // 1. Generate new license KEY (Admin only) - NO machineId required
 app.post('/api/license/generate', async (req, res) => {
     const { duration, adminSecret } = req.body;
+
     if (adminSecret !== ADMIN_SECRET) {
         return res.status(403).json({ error: 'Unauthorized. Invalid admin secret.' });
     }
+
     if (!duration) {
         return res.status(400).json({ error: 'Missing required field: duration' });
     }
+
     const validDurations = ['1_DAY', '1_MONTH', '1_YEAR', 'LIFETIME'];
     if (!validDurations.includes(duration)) {
         return res.status(400).json({ error: 'Invalid duration. Must be: 1_DAY, 1_MONTH, 1_YEAR, or LIFETIME' });
     }
+
     try {
         const licenseKey = generateLicenseKey();
         const expiresAt = calculateExpiration(duration);
+
         const newLicense = {
             key: licenseKey,
             duration,
             expiresAt: expiresAt.toISOString(),
-            status: 'pending', // Not activated yet
-            machineId: null,   // Will bind on activation
+            status: 'pending',
+            machineId: null,
             createdAt: new Date().toISOString(),
             activatedAt: null,
             lastValidated: null
         };
+
         await licensesCollection.insertOne(newLicense);
+
         console.log(`✅ License key generated: ${licenseKey}`);
+
         res.json({
             success: true,
             message: 'License key generated successfully',
@@ -122,31 +170,35 @@ app.post('/api/license/generate', async (req, res) => {
         res.status(500).json({ error: 'Internal server error: ' + error.message });
     }
 });
+
 // 2. Activate license (User) - Auto-bind machineId
 app.post('/api/license/activate', async (req, res) => {
     const { key, machineId } = req.body;
+
     if (!key || !machineId) {
         return res.status(400).json({
             success: false,
             message: 'Missing required fields: key, machineId'
         });
     }
+
     try {
         const license = await licensesCollection.findOne({ key });
+
         if (!license) {
             return res.status(404).json({
                 success: false,
                 message: 'Invalid license key'
             });
         }
-        // Check if revoked
+
         if (license.status === 'revoked') {
             return res.status(403).json({
                 success: false,
                 message: 'License has been revoked by admin'
             });
         }
-        // Check if expired
+
         const now = new Date();
         const expiresAt = new Date(license.expiresAt);
         if (now > expiresAt) {
@@ -155,30 +207,34 @@ app.post('/api/license/activate', async (req, res) => {
                 message: 'License has expired'
             });
         }
-        // Check if already activated on different machine
+
         if (license.machineId && license.machineId !== machineId) {
             return res.status(403).json({
                 success: false,
                 message: 'License already activated on another machine'
             });
         }
-        // Activate (first time) or re-verify (same machine)
+
         const updateData = {
             status: 'active',
             lastValidated: new Date().toISOString()
         };
+
         if (!license.machineId) {
-            // First activation
             updateData.machineId = machineId;
             updateData.activatedAt = new Date().toISOString();
         }
+
         await licensesCollection.updateOne(
             { key },
             { $set: updateData }
         );
+
         const timeRemaining = expiresAt - now;
         const daysRemaining = Math.ceil(timeRemaining / (1000 * 60 * 60 * 24));
+
         console.log(`✅ License activated: ${key} → ${machineId}`);
+
         res.json({
             success: true,
             message: 'License activated successfully',
@@ -199,44 +255,53 @@ app.post('/api/license/activate', async (req, res) => {
         });
     }
 });
-// 3. Verify license (Client) - Updated for hybrid system
+
+// 3. Verify license (Client)
 app.post('/api/license/verify', async (req, res) => {
     const { key, machineId } = req.body;
+
     if (!key || !machineId) {
         return res.status(400).json({
             valid: false,
             message: 'Missing required fields: key, machineId'
         });
     }
+
     try {
         const license = await licensesCollection.findOne({ key, machineId });
+
         if (!license) {
             return res.status(404).json({
                 valid: false,
                 message: 'License not found or invalid machine'
             });
         }
+
         if (license.status === 'revoked') {
             return res.status(403).json({
                 valid: false,
                 message: 'License has been revoked'
             });
         }
+
         const now = new Date();
         const expiresAt = new Date(license.expiresAt);
+
         if (now > expiresAt) {
             return res.status(403).json({
                 valid: false,
                 message: 'License has expired'
             });
         }
-        // Update last validated time
+
         await licensesCollection.updateOne(
             { key, machineId },
             { $set: { lastValidated: new Date().toISOString() } }
         );
+
         const timeRemaining = expiresAt - now;
         const daysRemaining = Math.ceil(timeRemaining / (1000 * 60 * 60 * 24));
+
         res.json({
             valid: true,
             message: 'License is valid',
@@ -252,21 +317,23 @@ app.post('/api/license/verify', async (req, res) => {
         res.status(500).json({ valid: false, message: 'Internal server error' });
     }
 });
-// ============================================================================
-// EXISTING ENDPOINTS (Keep for backward compatibility)
-// ============================================================================
-// Get license info (Client)
+
+// Get license info
 app.get('/api/license/info/:machineId', async (req, res) => {
     const { machineId } = req.params;
+
     try {
         const license = await licensesCollection.findOne({ machineId });
+
         if (!license) {
             return res.status(404).json({ error: 'License not found' });
         }
+
         const now = new Date();
         const expiresAt = new Date(license.expiresAt);
         const timeRemaining = expiresAt - now;
         const daysRemaining = Math.ceil(timeRemaining / (1000 * 60 * 60 * 24));
+
         res.json({
             machineId: license.machineId,
             key: license.key,
@@ -281,12 +348,15 @@ app.get('/api/license/info/:machineId', async (req, res) => {
         res.status(500).json({ error: 'Internal server error' });
     }
 });
-// Revoke license (Admin only)
+
+// Revoke license
 app.delete('/api/license/revoke', async (req, res) => {
     const { machineId, adminSecret } = req.body;
+
     if (adminSecret !== ADMIN_SECRET) {
         return res.status(403).json({ error: 'Unauthorized. Invalid admin secret.' });
     }
+
     try {
         const result = await licensesCollection.updateOne(
             { machineId },
@@ -297,10 +367,13 @@ app.delete('/api/license/revoke', async (req, res) => {
                 }
             }
         );
+
         if (result.matchedCount === 0) {
             return res.status(404).json({ error: 'License not found' });
         }
+
         console.log(`✅ License revoked for ${machineId}`);
+
         res.json({
             success: true,
             message: 'License revoked successfully'
@@ -310,14 +383,18 @@ app.delete('/api/license/revoke', async (req, res) => {
         res.status(500).json({ error: 'Internal server error' });
     }
 });
-// List all licenses (Admin only)
+
+// List all licenses
 app.post('/api/license/list', async (req, res) => {
     const { adminSecret } = req.body;
+
     if (adminSecret !== ADMIN_SECRET) {
         return res.status(403).json({ error: 'Unauthorized. Invalid admin secret.' });
     }
+
     try {
         const licenses = await licensesCollection.find({}).sort({ createdAt: -1 }).toArray();
+
         res.json({
             licenses: licenses.map(l => ({
                 key: l.key,
@@ -337,28 +414,32 @@ app.post('/api/license/list', async (req, res) => {
         res.status(500).json({ error: 'Internal server error' });
     }
 });
+
 // ============================================================================
 // START SERVER
 // ============================================================================
+
 connectDB().then(() => {
     app.listen(PORT, () => {
         console.log(`🚀 License Server (Hybrid) running on port ${PORT}`);
         console.log(`💾 Database: MongoDB Atlas (${DB_NAME})`);
         console.log(`📝 Endpoints:`);
-        console.log(`   POST /api/license/generate - Generate key (admin, no machineId)`);
-        console.log(`   POST /api/license/activate - Activate & bind machineId (user)`);
-        console.log(`   POST /api/license/verify - Verify license (client)`);
-        console.log(`   GET  /api/license/info/:machineId - Get license info`);
-        console.log(`   DELETE /api/license/revoke - Revoke license (admin)`);
-        console.log(`   POST /api/license/list - List all licenses (admin)`);
+        console.log(`   POST /api/license/generate - Generate key (admin)`);
+        console.log(`   POST /api/license/activate - Activate & bind (user)`);
+        console.log(`   POST /api/license/verify - Verify license`);
+        console.log(`   GET  /api/license/info/:machineId - Get info`);
+        console.log(`   DELETE /api/license/revoke - Revoke (admin)`);
+        console.log(`   POST /api/license/list - List all (admin)`);
     });
 }).catch(error => {
     console.error('Failed to start server:', error);
     process.exit(1);
 });
+
 // Graceful shutdown
 process.on('SIGINT', async () => {
     console.log('\n🛑 Shutting down gracefully...');
     await client.close();
     process.exit(0);
 });
+
