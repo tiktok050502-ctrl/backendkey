@@ -1,4 +1,4 @@
-js
+
 import express from 'express';
 import cors from 'cors';
 import { MongoClient, ServerApiVersion } from 'mongodb';
